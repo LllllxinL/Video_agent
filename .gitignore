@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.env
+video_agent.db
+output/
+venv312/
+.DS_Store
+nohup.out
+*.pdf
