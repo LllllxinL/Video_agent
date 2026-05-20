@@ -52,6 +52,24 @@ def _build_user_prompt(
     if duration <= 7:
         parts.append("注意：单镜模式不需要 [00:00-00:0X] 时间码分段，直接写成一段紧凑自然语言。")
 
+    # 多模态引用提示
+    imgs = getattr(info, "reference_images", None) or []
+    vids = getattr(info, "reference_videos", None) or []
+    auds = getattr(info, "reference_audios", None) or []
+    if imgs or vids or auds:
+        ref_parts = []
+        if imgs:
+            ref_parts.append(f"{len(imgs)} 张图片（图片1~图片{len(imgs)}）")
+        if vids:
+            ref_parts.append(f"{len(vids)} 个视频（视频1~视频{len(vids)}，参考运镜/动作）")
+        if auds:
+            ref_parts.append(f"{len(auds)} 个音频（音频1~音频{len(auds)}，参考配乐/节奏）")
+        parts.append(
+            f"\n**重要**：用户上传了 {'，'.join(ref_parts)}。"
+            f"在写 prompt 时必须引用：图片用'【图片1】中的服装/场景'，"
+            f"视频用'【视频1】的运镜方式'，音频用'【音频1】的配乐风格'。"
+        )
+
     return "\n".join(parts)
 
 
@@ -145,5 +163,7 @@ async def generate_script_draft(
         content=content,
         seedance_prompt=seedance_prompt,
         reference_images=list(structured_info.reference_images),
+        reference_videos=list(structured_info.reference_videos),
+        reference_audios=list(structured_info.reference_audios),
         metadata={"mode": "seedance_template"},
     )

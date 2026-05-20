@@ -1,144 +1,117 @@
-# 出海视频生成 Agent — 迭代计划 v1.0
+# 出海视频生成 Agent — 迭代计划
 
-> 当前基线：第三阶段 v2 — 统一 Seedance 模板 + 标签式时间轴 + Gemini 多模态 + 真实 API 接入。
-
----
-
-## 优先级总览
-
-| 优先级 | 迭代 | 理由 |
-|--------|------|------|
-| **P0** | 参数 UI 优化（时长/分镜） | 高频使用痛点：拖拽不精准、分镜有限制 |
-| **P0** | Git 版本管理 + 多模分支 | 代码安全底线，分支隔离多模开发 |
-| **P1** | 批量管线 + 确认交互（合并） | 用户需要检查所有脚本而非只看第一条；实现不了则砍掉 n>1 |
-| **P2** | 多模态扩展（视频/音频参考） | 补全 Seedance 全模态，依赖中转站稳定性 |
-| **P2** | 接入可灵（Kling） | 双 Provider 架构，依赖 API 文档和 Key |
-| **P2** | 生成前关键帧确认（ChatGPT image） | 先图片确认再视频生成，二阶段流程，依赖外部接口 |
-| **持续** | 提示词优化 | 随时可改，不排固定阶段 |
+> 当前基线：统一 Seedance 模板 + 标签式时间轴 + Gemini 多模态 + 中转站文件上传 + 图片/视频多模态已跑通。
 
 ---
 
-## P0：参数 UI 优化 ✅ 已完成
+## 一、项目概览
 
-| 参数 | 改动 | 状态 |
-|------|------|------|
-| 视频时长 | slider → selectbox `[5s, 7s, 9s, 11s, 13s, 15s]` | ✅ |
-| 分镜数 | 去掉 max=5，加动态软上限提示（`duration ÷ 3`） | ✅ |
-| seed（种子） | sidebar 删除，不暴露给用户 | ✅ |
-| 生成模式 | 删 sample/hybrid，改为【🧪 测试】\|【🎬 Seedance】并排按钮 | ✅ |
-| 强制固定时长 | 删掉生成页 expander（sidebar 已有时长控制，重复） | ✅ |
-| 模拟发布 | 删掉结果页按钮 + `publisher_mock` import | ✅ |
-
-**待调研**：seed（种子）参数——了解后如有用户需求再放回。
+| 维度 | 状态 |
+|---|---|
+| 核心链路 | 用户输入 → LLM 解析 → 脚本生成 → 本地化 → Provider API → 视频下载 ✅ 已跑通 |
+| 支持模型 | Seedance 2.0 + Kling 3.0（leonecloud 中转站），运行时可选 |
+| LLM 调用链 | 3 次/变体（creative_parser → script_generator → culture_skills） |
+| 多模态 | 图片参考 ✅ / 视频参考 ✅ / 音频参考 📋 未验证 |
+| 已知最大风险 | Seedance 对参考视频的内容审核策略（含真人可能触发隐私拦截），官方文档未明示 |
 
 ---
 
-## P0：Git 版本管理 + GitHub 备份
+## 二、已完成 ✅
 
-**目标**：
-- 当前稳定代码提交到 GitHub（main 分支）
-- 多模态开发在独立分支（`feat/multimodal`）
-- `.gitignore` 排除敏感和生成文件
+### P0 核心架构
 
-**分支策略**：
+| # | 模块 | 交付物 | 验证状态 |
+|---|------|--------|----------|
+| 1 | 项目脚手架 | Streamlit + LangGraph + SQLite | 全链路跑通 |
+| 2 | 数据库 | projects / scripts / videos / generation_logs 4 张表 | 生产环境稳定运行 |
+| 3 | 创意解析 | `creative_parser.py` 通用字段解析 | LLM 1 次调用，输出稳定 |
+| 4 | 脚本生成 | `script_generator.py` 统一模板 | 直接产出标签式时间轴 seedance_prompt |
+| 5 | 本地化 | `experts.py` 韩/台文化适配 | 并行 asyncio.gather，8 组合同时跑 |
+| 6 | 安全兜底 | `seedance_formatter.py` 合规清洗 + 约束补全 | 纯规则，0 LLM 调用 |
+| 6a | Motion Control（隐化） | `seedance_template.yaml` 按场景类型自动分配运镜风格 + motion 词汇有效性参考 | A/B 验证：固定提示词出片静止，动态提示词出片有轻微镜头运动 |
+| 7 | 视频 Provider | `seedance.py` 对接 leonecloud 中转站 | 提交/轮询/下载 全链路 |
+| 7a | Kling Provider | `kling.py` 对接 leonecloud 中转站 Kling 3.0 | 提交/轮询/下载 全链路，端到端 success（1080×1920×5s） |
+| 7b | Kling Formatter | `kling_formatter.py` 把 seedance_prompt 自动转 Kling 格式（单镜/多镜） | 多镜模式利用 Kling multiShots + multiPrompt |
+| 7c | Provider 选择器 | Streamlit 侧边栏 selectbox（Seedance / Kling / 测试模式） | 运行时切换，无需重启 |
+| 8 | 并发控制 | `asyncio.Semaphore(5)` + `asyncio.gather` | 同时跑 5 个任务不炸 |
+| 9 | 成本追踪 | `cost_tracker.py` + `generation_logs` 表 | 每次生成写入日志 |
 
-```
-main                       ← 稳定版本
-  ├── feat/multimodal      ← 多模态（图片/视频/音频参考）
-  ├── feat/kling           ← 可灵 Provider
-  ├── feat/image-preview   ← 关键帧确认
-  └── feat/ui-params       ← 参数 UI 优化
-```
+### P1 UI 与交互
 
----
+| # | 功能 | 说明 |
+|---|------|------|
+| 10 | 极简输入模式 | 单输入框 + 上传区，类似 ChatGPT |
+| 11 | 参数控制 | 时长 selectbox、分辨率、分镜数、去 seed/去固定时长 |
+| 12 | 样稿确认 | 可编辑 seedance_prompt + 分镜卡片 |
+| 13 | 变体标签页 | 韩×TikTok / 韩×Ins / 台×TikTok / 台×Ins 切换 |
+| 14 | 批量生成 | `🔄重新生成` 按钮 + 步骤进度展示 |
 
-## P1：批量管线 + 确认交互（合并）
+### P2 多模态
 
-**现状问题**：用户设置 n=3 → 系统批量生成 3 条脚本 → 但样稿确认页只能看到和编辑第 1 条。用户无法检查和修改其余脚本。
+| # | 功能 | 交付物 | 验证状态 |
+|---|------|--------|----------|
+| 15 | 图片参考 | `image_url` + `role=reference_image` | 端到端 success，输出 720×1280 视频 |
+| 16 | 视频参考 | `video_url` + `role=reference_video` | 端到端 success，输出 720×1280 视频（task_20260514010845_834bh3lq） |
+| 17 | 文件上传 | 中转站 `POST /api/v2/open/upload` | 图片/视频均可上传，返回公网 URL |
+| 18 | 视频预处理 | `file_uploader.py` 自动放大 + 慢放 | 758×426@1.1s → 872×490@2.0s，无感 |
 
-**方案 A（优先）**：样稿确认页支持切换查看所有脚本，每条可独立编辑确认。
+### 关键 Bug 修复
 
-**方案 B（降级）**：如果实现成本过高，砍掉 n>1 功能——用户只能生成 1 条脚本，确认后进入视频生成。界面和逻辑简化。
-
-**其他优化**：
-- 支持人工增删改查
-- 一键重新生成（不满意 reroll，不回输入页）
-- 确认前显示预计成本
-
----
-
-## P2：多模态扩展（视频/音频参考）
-
-补全 Seedance 全模态输入。
-
-| 素材 | 用途 | API 字段 |
-|------|------|---------|
-| 视频参考 | 复刻运镜/动作/转场 | `video_url` / `role: "reference_video"` |
-| 音频参考 | 配乐风格/节奏 | `audio_url` / `role: "reference_audio"` |
-
-限制：视频 ≤3 个总 15s，音频 ≤3 个总 15s，混合总上限 12 个文件。
-
----
-
-## P2：接入可灵（Kling）
-
-双 Provider 架构——切换、A/B 对比、故障切换。
-
-现有基础：`src/providers/kling.py` 有骨架代码，需按真实 API 补全。
+| 日期 | Bug | 根因 | 修复 |
+|------|-----|------|------|
+| 5-14 | SUBMIT_FAILED NameError | `seedance.py` 重构重试循环时误删 `task_data` 赋值 | 补回 `task_data = data.get("data", {})` |
+| 5-14 | InvalidParameter 视频像素不足 | Seedance r2v 要求像素 ≥ 409600，文档未写 | `file_uploader.py` ffmpeg 自动放大 |
+| 5-14 | InvalidParameter 视频时长不足 | Seedance r2v 要求时长 ≥ 1.8s，文档未写 | `file_uploader.py` ffmpeg setpts 慢放 |
 
 ---
 
-## P2：生成前关键帧确认（ChatGPT image）
+## 三、已知问题 / 风险 ⚠️
 
-**流程**：
-
-```
-用户输入 → ChatGPT image 生成主角/场景静态图
-  → 用户确认图片 + seedance_prompt
-  → 确认后的图片作为 first_frame → Seedance 生成视频
-```
-
-先图片后视频，低成本验证人物形象和场景风格，锁定一致性。
-
----
-
-## 持续：提示词优化
-
-不在固定阶段内，每轮迭代顺手优化。
-
-| 方向 | 说明 |
-|------|------|
-| 动作/镜头速度控制 | 铁律"动作越慢越好"对某些场景（舞蹈/动作类）限制过大 |
-| 负面 case 学习 | 收集不满意 case，反向优化模板 |
-| 分镜过渡自然度 | 多镜模式下镜间逻辑 |
-| 约束词有效性 | 降低面部变形等翻车率 |
+| # | 问题 | 影响 | 缓解措施 |
+|---|------|------|----------|
+| 1 | Seedance 参考视频内容审核 | 含真人视频可能触发 `InputVideoSensitiveContentDetected.PrivacyInformation` 拦截 | 已在 UI 提示用户避免真人素材 |
+| 2 | `cameraFixed` API 参数在 t2v 模式下不支持 | 提交时返回 `InvalidParameter: camera_fixed is not supported in t2v, must be empty` | motion control 完全走提示词层面，不在 API 层传 cameraFixed |
+| 3 | Seedance 对 prompt 运镜指令服从率有限 | "推近/环绕" 等词汇实际出片效果不稳定 | 当前模板默认保守写法（慢、稳、固定） |
+| 4 | 音频参考未验证 | `audio_url` 流程代码已通，但从未真跑过 | 标记为待测，用户上传时给出提示 |
+| 4 | 余额/消耗监控缺失 | 中转站无余额查询接口，无法精准计费 | 依赖 code=10006 拦截 + 本地消耗估算 |
+| 5 | Kling multiPrompt 单段 prompt >500 字符 | 提交返回 code=10002: multiPrompt[0].prompt 不能超过500字符 | ✅ 已在 KlingFormatter 加截断（>500 截到 497+...） |
+| 6 | 轮询策略固定间隔 | 当前 20s 固定轮询，不符合文档建议的自适应阶梯 | 低优先级，不影响功能 |
 
 ---
 
-## 迭代路线图
+## 四、待推进 📋
 
-```
-P0:   参数 UI 优化 ✅ → Git 备份 + 多模分支
-P1:   批量管线 + 确认交互
-P2:   视频/音频参考 → 可灵接入 → 关键帧确认
-持续: 提示词优化
-```
+### 当前阶段重点
+
+| 优先级 | 任务 | 交付标准 | 预估工时 |
+|--------|------|----------|----------|
+| **P0** | **Motion Control（已完成隐化层）** | `seedance_template.yaml` 已按场景类型自动分配运镜风格，A/B 验证通过 | ✅ 已完成 |
+| P1 | UI 加「稳定/动态」二选一 | Streamlit 侧边栏加一个 selectbox，覆盖模板默认的 motion 强度（提示词层面） | 1 小时 |
+| P1 | 音频参考链路验证 | 上传音频 → 提交任务 → 轮询成功 → 下载视频，全流程跑通 | 2 小时 |
+
+### 后续阶段
+
+| 优先级 | 任务 | 交付标准 |
+|--------|------|----------|
+| P2 | 接入可灵（Kling） | 替换/补充 Seedance，按真实文档实现鉴权/请求/响应 | ✅ 已完成（v1.9）|
+| P2 | 生成前关键帧确认 | 脚本确认页展示 AI 生成首帧预览，用户确认后再提交视频任务 |
+| P3 | 轮询策略自适应 | 前 30s 每 3s / 30s~2min 每 5s / 2min 后每 10s |
+| P3 | 参考视频内容合规预检 | 上传后先走一次轻量安全检测，避免提交后才被拒 |
+| 持续 | 提示词质量优化 | 收集 Seedance 出片反馈，迭代 `seedance_template.yaml` |
 
 ---
 
-## 风险与依赖
-
-| 风险 | 影响 | 缓解 |
-|------|------|------|
-| 中转站 90003 图片不稳定 | 多模态受限 | 排查根因，考虑换中转站或直连 |
-| 可灵文档/Key 未到位 | 无法接入 | 优先获取 |
-| ChatGPT image 接口 | 关键帧功能依赖 | 确认接口可用性和成本 |
-
----
-
-## 版本记录
+## 五、版本记录
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
 | v1.0 | 2026-05-13 17:58 | 初稿 |
-| v1.1 | 2026-05-13 18:35 | P0 参数UI优化全部完成 |
+| v1.1 | 2026-05-13 18:35 | P0 参数UI完成 |
+| v1.2 | 2026-05-13 19:20 | P1 批量管线+确认交互完成 |
+| v1.3 | 2026-05-13 21:45 | P2 图片多模态完成 |
+| v1.4 | 2026-05-13 22:30 | 删除标准模式 + 长期计划 |
+| v1.5 | 2026-05-13 23:50 | 中转站上传替代 OSS（视频多模态阻塞结论后被推翻） |
+| v1.6 | 2026-05-14 00:35 | 视频多模态解除阻塞：修 NameError + 加分辨率自动放大 |
+| v1.7 | 2026-05-14 10:45 | 补 r2v 时长 ≥1.8s 自动慢放 + 端到端 success 验证（用户裁剪视频跑通） |
+| v1.8 | 2026-05-14 11:50 | Motion Control 隐化完成：模板按场景分配运镜 + A/B 验证提示词层面有效；发现 cameraFixed 在 t2v 下不支持 |
+| v1.9 | 2026-05-14 13:48 | Kling 3.0 接入：完整 Provider + Formatter + UI 选择器；端到端 success（1080×1920×5s）；与 Seedance 共享 leonecloud 中转站 |

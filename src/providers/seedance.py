@@ -26,8 +26,10 @@ _STATUS_MAP = {
 }
 
 
+# __SEEDANCE_V3_MARKER__ = True
+
 class SeedanceProvider(VideoProvider):
-    """Seedance 2.0 视频生成 Provider（leonecloud 中转站）"""
+    """Seedance 2.0 视频生成 Provider（leonecloud 中转站 + 文件上传）"""
 
     name = "seedance"
     cost_per_video = VIDEO_COST_ESTIMATE
@@ -54,10 +56,12 @@ class SeedanceProvider(VideoProvider):
         duration: int = 5,
         resolution: str = "720p",
         reference_images: list = None,
+        reference_videos: list = None,
+        reference_audios: list = None,
         api_params: dict = None,
     ) -> str:
         """提交视频生成任务，返回 taskId。"""
-        payload = self._build_payload(
+        payload = await self._build_payload(
             prompt=prompt,
             negative_prompt=negative_prompt,
             seed=seed,
@@ -65,42 +69,46 @@ class SeedanceProvider(VideoProvider):
             duration=duration,
             resolution=resolution,
             reference_images=reference_images,
+            reference_videos=reference_videos,
+            reference_audios=reference_audios,
             api_params=api_params or {},
         )
+
+        # 上传后等待中转站 CDN 同步
+        import asyncio as _asyncio
+        await _asyncio.sleep(2)
 
         headers = self._build_headers()
         url = f"{self.base_url}/api/v2/open/aigc/seedance2-0"
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            try:
-                resp = await client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-            except httpx.HTTPStatusError as exc:
-                body = exc.response.text if exc.response else ""
-                raise VideoError(
-                    "SUBMIT_FAILED",
-                    f"提交任务失败 (HTTP {exc.response.status_code}): {body[:500]}",
-                )
-            except httpx.RequestError as exc:
-                raise VideoError("NETWORK_ERROR", f"网络错误: {exc}")
+        for attempt in range(3):
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                try:
+                    resp = await client.post(url, headers=headers, json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
+                except httpx.HTTPStatusError as exc:
+                    body = exc.response.text if exc.response else ""
+                    if attempt < 2:
+                        import asyncio as _asyncio
+                        await _asyncio.sleep(1.5 * (attempt + 1))
+                        continue
+                    raise VideoError("SUBMIT_FAILED", f"HTTP {exc.response.status_code}: {body[:300]}")
+                except httpx.RequestError as exc:
+                    if attempt < 2:
+                        import asyncio as _asyncio
+                        await _asyncio.sleep(1.5 * (attempt + 1))
+                        continue
+                    raise VideoError("NETWORK_ERROR", str(exc))
 
-        # 响应格式：{"code": 0, "msg": "success", "data": {"taskId": "...", ...}}
-        code = data.get("code", -1)
-        if code != 0:
-            # 调试：保存失败 payload 供对比
-            import json as _json, time as _time
-            _debug = dict(payload)
-            if "content" in _debug:
-                _debug["content"] = [{"type": c.get("type"), "url_len": len(str(c.get("image_url", {}).get("url", "")))} if c.get("type") != "text" else c for c in _debug["content"]]
-            _debug_path = f"/Users/aa00083/Desktop/流量池搭建项目/video-agent/output/_debug_payload_{int(_time.time())}.json"
-            with open(_debug_path, "w") as _f:
-                _json.dump(_debug, _f, ensure_ascii=False, indent=2)
-            raise VideoError(
-                "SUBMIT_FAILED",
-                f"API 返回错误 (code={code}): {data.get('msg', '')} "
-                f"[payload={len(str(payload))}字节] 已保存调试文件: {_debug_path}",
-            )
+            code = data.get("code", -1)
+            if code == 0:
+                break
+            if attempt < 2:
+                import asyncio as _asyncio
+                await _asyncio.sleep(1.5 * (attempt + 1))
+        else:
+            raise VideoError("SUBMIT_FAILED", f"重试3次后仍失败 (code={code}): {data.get('msg','')}")
 
         task_data = data.get("data", {})
         task_id = task_data.get("taskId", "")
@@ -195,7 +203,7 @@ class SeedanceProvider(VideoProvider):
             "Content-Type": "application/json",
         }
 
-    def _build_payload(
+    async def _build_payload(
         self,
         prompt: str,
         negative_prompt: str,
@@ -204,6 +212,8 @@ class SeedanceProvider(VideoProvider):
         duration: int,
         resolution: str,
         reference_images: Optional[list],
+        reference_videos: Optional[list],
+        reference_audios: Optional[list],
         api_params: dict,
     ) -> dict:
         """组装 API 请求体（camelCase 参数名）。"""
@@ -219,29 +229,47 @@ class SeedanceProvider(VideoProvider):
         callback_url = api_params.get("callback_url", "")
         task_seed = api_params.get("seed", seed)
 
-        # content 数组：text + 可选 image_url（本地路径自动转 base64，最多1张）
+        # content 数组：text + 图片/视频/音频 URL（本地路径走 OSS 上传）
         content: list[dict] = [{"type": "text", "text": prompt}]
+
+        # 统一处理所有多模态素材：去重 + 上传 OSS + 按类型分配 role
+        media_items: list[tuple[str, str]] = []  # [(path, kind), ...]
         if reference_images:
-            import base64 as _b64
-            for img_path in reference_images[:1]:  # 只取第一张
-                img_url = img_path
-                if not img_path.startswith(("http://", "https://", "data:")):
-                    try:
-                        from PIL import Image as _PILImage
-                        import io as _io
-                        img = _PILImage.open(img_path)
-                        img.thumbnail((768, 768), _PILImage.LANCZOS)
-                        buf = _io.BytesIO()
-                        img.convert("RGB").save(buf, format="JPEG", quality=60)
-                        b64 = _b64.b64encode(buf.getvalue()).decode("utf-8")
-                        img_url = f"data:image/jpeg;base64,{b64}"
-                    except Exception:
-                        continue
-                content.append({
-                    "type": "image_url",
-                    "image_url": {"url": img_url},
-                    "role": "reference_image",
-                })
+            for p in reference_images:
+                media_items.append((p, "image"))
+        if reference_videos:
+            for p in reference_videos:
+                media_items.append((p, "video"))
+        if reference_audios:
+            for p in reference_audios:
+                media_items.append((p, "audio"))
+
+        # 去重 + 中转站上传
+        if media_items:
+            from src.utils.file_uploader import ensure_urls
+            paths = [p for p, _ in media_items]
+            urls = await ensure_urls(paths)
+            for (_, kind), url in zip(media_items, urls):
+                if not url:  # 上传失败的跳过
+                    continue
+                if kind == "image":
+                    content.append({
+                        "type": "image_url",
+                        "image_url": {"url": url},
+                        "role": "reference_image",
+                    })
+                elif kind == "video":
+                    content.append({
+                        "type": "video_url",
+                        "video_url": {"url": url},
+                        "role": "reference_video",
+                    })
+                elif kind == "audio":
+                    content.append({
+                        "type": "audio_url",
+                        "audio_url": {"url": url},
+                        "role": "reference_audio",
+                    })
 
         payload: dict = {
             "model": model,

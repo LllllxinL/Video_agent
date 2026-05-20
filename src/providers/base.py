@@ -29,13 +29,11 @@ class VideoProvider(ABC):
         duration: int = 15,
         resolution: str = "1080p",
         reference_images: list = None,
+        reference_videos: list = None,
+        reference_audios: list = None,
         api_params: dict = None,
     ) -> str:
-        """提交视频生成任务，返回 task_id
-
-        api_params: 翻译官输出的参数字典（duration/ratio/generate_audio 等），
-        优先于独立的 prompt/negative_prompt 参数。
-        """
+        """提交视频生成任务，返回 task_id"""
         pass
 
     @abstractmethod
@@ -92,6 +90,8 @@ class VideoProvider(ABC):
         duration: int = 15,
         resolution: str = "1080p",
         reference_images: list = None,
+        reference_videos: list = None,
+        reference_audios: list = None,
         output_path: str = "",
         api_params: dict = None,
     ) -> GenerationResult:
@@ -109,6 +109,7 @@ class VideoProvider(ABC):
                 prompt=prompt, negative_prompt=negative_prompt,
                 seed=seed, aspect_ratio=aspect_ratio, duration=duration,
                 resolution=resolution, reference_images=reference_images,
+                reference_videos=reference_videos, reference_audios=reference_audios,
                 api_params=api_params,
             )
         except Exception as exc:

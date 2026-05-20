@@ -128,6 +128,8 @@ async def parse_creative_input(creative_input: CreativeInput) -> StructuredInfo:
             audience="",
             key_elements=[],
             reference_images=creative_input.reference_images,
+            reference_videos=creative_input.reference_videos,
+            reference_audios=creative_input.reference_audios,
         )
 
     # standard 模式：透传用户填写的字段
@@ -139,6 +141,8 @@ async def parse_creative_input(creative_input: CreativeInput) -> StructuredInfo:
             audience=creative_input.audience,
             key_elements=list(creative_input.key_elements),
             reference_images=list(creative_input.reference_images),
+            reference_videos=list(creative_input.reference_videos),
+            reference_audios=list(creative_input.reference_audios),
             product_name=creative_input.product_name if creative_input.product_name else None,
             selling_points=creative_input.selling_points if creative_input.selling_points else None,
         )
@@ -185,4 +189,6 @@ async def parse_creative_input(creative_input: CreativeInput) -> StructuredInfo:
         product_name=product_name,
         selling_points=selling_points,
         reference_images=list(creative_input.reference_images),
+        reference_videos=list(creative_input.reference_videos),
+        reference_audios=list(creative_input.reference_audios),
     )

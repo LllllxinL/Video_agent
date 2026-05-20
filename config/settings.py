@@ -19,8 +19,13 @@ KLING_API_SECRET = os.getenv("KLING_API_SECRET", "")
 
 # Seedance 配置
 SEEDANCE_API_KEY = os.getenv("SEEDANCE_API_KEY", os.getenv("SEAWEED_API_KEY", ""))
-SEEDANCE_BASE_URL = os.getenv("SEEDANCE_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3")
+SEEDANCE_BASE_URL = os.getenv("SEEDANCE_BASE_URL", "https://mm-internal-cn.leonecloud.com")
 SEEDANCE_MODEL = os.getenv("SEEDANCE_MODEL", "doubao-seedance-2-0-260128")
+
+# Kling 配置（与 Seedance 共享中转站，默认回退到 SEEDANCE 配置）
+KLING_API_KEY = os.getenv("KLING_API_KEY", "")
+KLING_BASE_URL = os.getenv("KLING_BASE_URL", "https://mm-internal-cn.leonecloud.com")
+KLING_MODEL = os.getenv("KLING_MODEL", "kling-3.0")
 
 # 生成模式（mock=测试, full=Seedance）
 DEFAULT_MODE = "mock"

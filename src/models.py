@@ -31,7 +31,8 @@ class StructuredInfo(BaseModel):
     audience: str = ""         # 目标受众
     key_elements: List[str] = Field(default_factory=list)
     reference_images: List[str] = Field(default_factory=list)
-    # 电商场景兼容（可选）
+    reference_videos: List[str] = Field(default_factory=list)
+    reference_audios: List[str] = Field(default_factory=list)
     product_name: Optional[str] = None
     selling_points: Optional[List[str]] = None
 
@@ -46,13 +47,15 @@ class Scene(BaseModel):
 
 class ScriptDraft(BaseModel):
     """母版脚本（新架构：seedance_prompt 为主，content 为摘要）"""
-    scene_type: str = ""          # 已废弃，保留兼容
-    content: str = ""             # 一句话叙事摘要（≤30字）
-    seedance_prompt: str = ""     # 直接喂 Seedance 的标签式时间轴 prompt
-    reference_images: List[str] = Field(default_factory=list)  # 参考图本地路径
-    scenes: List[Scene] = Field(default_factory=list)  # 已废弃
-    voiceover: str = ""           # 已废弃
-    visual_prompt: str = ""       # 已废弃，保留兼容
+    scene_type: str = ""
+    content: str = ""
+    seedance_prompt: str = ""
+    reference_images: List[str] = Field(default_factory=list)
+    reference_videos: List[str] = Field(default_factory=list)
+    reference_audios: List[str] = Field(default_factory=list)
+    scenes: List[Scene] = Field(default_factory=list)
+    voiceover: str = ""
+    visual_prompt: str = ""
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -64,8 +67,11 @@ class LocalizedScript(BaseModel):
     region: str = ""           # "korea" / "taiwan"
     platform: str = ""         # "tiktok" / "instagram"
     content: str = ""
-    seedance_prompt: str = ""  # 本地化后的 Seedance prompt
-    reference_images: List[str] = Field(default_factory=list)  # 参考图本地路径
+    seedance_prompt: str = ""
+    scene_type: str = ""       # 继承自 ScriptDraft，用于 motion control
+    reference_images: List[str] = Field(default_factory=list)
+    reference_videos: List[str] = Field(default_factory=list)
+    reference_audios: List[str] = Field(default_factory=list)
     visual_prompt: str = ""
     scenes: List[Scene] = Field(default_factory=list)
     style_tags: List[str] = Field(default_factory=list)
